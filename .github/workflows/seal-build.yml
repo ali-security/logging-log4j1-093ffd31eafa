@@ -1,0 +1,76 @@
+# Build and test log4j 1.2.17 on the ali-security fork.
+# Upstream (Apache log4j 1.2, svn-era) ships no GitHub Actions CI; this workflow
+# runs the project's own Maven build: `mvn clean verify`, which compiles with
+# -source/-target 1.4 and runs the Ant test suite (tests/build.xml `runAll`)
+# through the pom's maven-antrun-plugin `runAll` execution in the test phase.
+# Maven 3 + JDK 7 (maven:3-jdk-7) is the newest toolchain that still accepts
+# -source 1.4 and runs the 2010-era plugins this pom pins.
+name: seal-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Name of one tests/build.xml test target to run instead of the full runAll suite (e.g. Core, SocketServer, PatternParser); empty runs everything"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Maven repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: m2-jdk7-${{ hashFiles('pom.xml') }}
+          restore-keys: m2-jdk7-
+
+      - name: Build and test (mvn clean verify)
+        run: |
+          set -o pipefail
+          mkdir -p "$HOME/.m2/repository"
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            FILTER_ENV="LOG4J_TEST_TARGET=${{ inputs.test-filter }}"
+          else
+            FILTER_ENV="LOG4J_TEST_TARGET="
+          fi
+          docker run --rm --platform linux/amd64 \
+            -e "$FILTER_ENV" \
+            -v "$PWD":/src -w /src \
+            -v "$HOME/.m2":/root/.m2 \
+            maven:3-jdk-7 \
+            bash -c 'java -version && mvn -version && mvn -B -e -Dhttps.protocols=TLSv1.2 -Dmaven.site.skip=true clean verify' \
+            2>&1 | tee build.log
+
+      - name: Test summary
+        if: always()
+        run: |
+          echo "==== JUnit results (tests/build.xml runAll via maven-antrun-plugin) ===="
+          grep -E '^ *\[junit\] (Running|Tests run:)' build.log
+          # printsummary and the plain formatter each print a "Tests run:" line per
+          # suite; count only the printsummary line that follows each "Running".
+          awk '/\[junit\] Running / { pending = 1; next }
+               pending && /\[junit\] Tests run:/ {
+                 pending = 0;
+                 gsub(",", "");
+                 for (i = 1; i <= NF; i++) {
+                   if ($i == "run:") r += $(i+1);
+                   if ($i == "Failures:") f += $(i+1);
+                   if ($i == "Errors:") e += $(i+1);
+                 }
+                 s++
+               }
+               END { printf "TOTAL: %d test suites, %d tests run, %d passed, %d failures, %d errors\n", s, r, r - f - e, f, e }' build.log
+          echo "Skipped: none - JUnit 3.8 has no skip mechanism; every test in each suite above executed."
+          echo "Not in runAll (upstream tests/build.xml): NTEventLogAppender (Windows-only, if=is-windows, needs NTEventLogAppender.dll), Syslog, Socket, DRFA, RFA, ERFA standalone targets."
+
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: log4j-jar
+          path: target/log4j-1.2.17.jar
+          if-no-files-found: error

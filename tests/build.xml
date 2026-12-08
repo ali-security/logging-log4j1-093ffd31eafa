@@ -158,7 +158,21 @@
   <!-- ================================================================= -->
   <!-- Run all tests                                                     -->
   <!-- ================================================================= -->  
-  <target name="runAll" depends="regression, longUnit"/>
+  <!-- runAll runs the full suite (runFull). When the environment variable  -->
+  <!-- LOG4J_TEST_TARGET names one of the test targets below (set by the    -->
+  <!-- fork CI's test-filter input), only that target runs instead.         -->
+  <target name="runAll">
+    <condition property="runAll.target" value="${env.LOG4J_TEST_TARGET}">
+      <and>
+        <isset property="env.LOG4J_TEST_TARGET"/>
+        <not><equals arg1="${env.LOG4J_TEST_TARGET}" arg2=""/></not>
+      </and>
+    </condition>
+    <property name="runAll.target" value="runFull"/>
+    <antcall target="${runAll.target}"/>
+  </target>
+
+  <target name="runFull" depends="regression, longUnit"/>
 
   <!-- ================================================================= -->
   <!-- Tests multiple parts of log4j. These tests are much more fragile  -->
@@ -366,6 +380,8 @@
   </target>
 
   <target name="ErrorHandler" depends="build">
+    <!-- Same path as XMLLayout/PatternLayout/etc.; avoid stale lines from earlier targets. -->
+    <delete file="output/temp"/>
     <junit printsummary="yes" fork="yes" 
          haltonfailure="${haltonfailure}" dir="${basedir}">
       <classpath refid="tests.classpath"/>
